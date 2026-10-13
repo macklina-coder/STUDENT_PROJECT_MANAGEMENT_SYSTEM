@@ -1,73 +1,95 @@
 <?php
-require_once '../config/db.php';
+require_once __DIR__ . '/../config/db.php';
+
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'student') {
-    header("Location: ../auth/login.php");
+    header('Location: auth/login.php');
     exit;
 }
-$user_id = $_SESSION['user_id'];
 
-// Fetch student's projects with feedback
-$stmt = $pdo->prepare("
-    SELECT p.*, f.grade, f.comment 
-    FROM projects p 
-    LEFT JOIN feedback f ON p.id = f.project_id 
-    WHERE p.student_id = ? 
-    ORDER BY p.uploaded_at DESC
-");
-$stmt->execute([$user_id]);
-$projects = $stmt->fetchAll();
+$message = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $title = trim($_POST['title'] ?? '');
+    $description = trim($_POST['description'] ?? '');
+
+    if ($title === '') {
+        $message = 'Project title is required.';
+    } elseif (!isset($_FILES['report']) || $_FILES['report']['error'] !== UPLOAD_ERR_OK) {
+        $message = 'Please select a project file to upload.';
+    } else {
+        $allowedExtensions = ['pdf', 'doc', 'docx', 'txt', 'zip', 'rar', 'ppt', 'pptx'];
+        $ext = strtolower(pathinfo($_FILES['report']['name'], PATHINFO_EXTENSION));
+
+        if (!in_array($ext, $allowedExtensions, true)) {
+            $message = 'Only PDF, DOC, DOCX, TXT, ZIP, RAR, PPT, and PPTX files are allowed.';
+        } else {
+            $targetDir = __DIR__ . '/uploads';
+            if (!is_dir($targetDir)) {
+                mkdir($targetDir, 0775, true);
+            }
+
+            $safeName = preg_replace('/[^A-Za-z0-9._-]/', '_', $_FILES['report']['name']);
+            $filename = time() . '_' . $safeName;
+            $targetPath = $targetDir . '/' . $filename;
+
+            if (move_uploaded_file($_FILES['report']['tmp_name'], $targetPath)) {
+                $dbPath = 'uploads/' . $filename;
+                $stmt = $pdo->prepare('INSERT INTO projects (student_id, title, description, file_path) VALUES (?, ?, ?, ?)');
+                $stmt->execute([$_SESSION['user_id'], $title, $description, $dbPath]);
+                $message = 'Project uploaded successfully.';
+            } else {
+                $message = 'Failed to store the uploaded file.';
+            }
+        }
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Student Dashboard</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <title>Upload Project</title>
     <style>
-        body { font-family: 'Inter', sans-serif; background: #f8fafc; margin: 0; padding: 2rem; }
-        .container { max-width: 1200px; margin: auto; }
-        .header { display: flex; justify-content: space-between; align-items: center; background: white; padding: 1rem 2rem; border-radius: 1rem; margin-bottom: 2rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
-        .btn { background: #3b82f6; color: white; padding: 0.5rem 1rem; border-radius: 0.5rem; text-decoration: none; }
-        .btn-outline { background: #ef4444; }
-        table { width: 100%; background: white; border-radius: 1rem; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); border-collapse: collapse; }
-        th, td { padding: 1rem; text-align: left; border-bottom: 1px solid #e2e8f0; }
-        th { background: #f1f5f9; }
-        .grade { font-weight: bold; color: #10b981; }
-        .comment { max-width: 300px; white-space: pre-wrap; }
+        body { font-family: Arial, sans-serif; background: #f3f4f6; margin: 0; padding: 32px; }
+        .card { max-width: 700px; margin: 40px auto; background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 10px 25px rgba(0,0,0,0.08); }
+        h2 { margin-top: 0; }
+        .field { margin-bottom: 16px; }
+        label { display: block; margin-bottom: 6px; font-weight: 600; }
+        input, textarea, button { width: 100%; padding: 10px 12px; box-sizing: border-box; border-radius: 8px; border: 1px solid #d1d5db; }
+        textarea { min-height: 110px; resize: vertical; }
+        button { background: #2563eb; color: white; border: none; cursor: pointer; font-weight: 600; }
+        .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 16px; }
+        .success { background: #dcfce7; color: #166534; }
+        .error { background: #fee2e2; color: #991b1b; }
+        .link { display: inline-block; margin-top: 16px; color: #2563eb; text-decoration: none; }
     </style>
 </head>
 <body>
-<div class="container">
-    <div class="header">
-        <h2>📚 Welcome, <?= htmlspecialchars($_SESSION['user_name']) ?></h2>
-        <div>
-            <a href="propose_project.php" class="btn">+ Submit Proposal</a>
-            <a href="track_progress.php" class="btn" style="background:#06b6d4; margin-left:8px;">Track Progress</a>
-            <a href="submit_final_report.php" class="btn" style="background:#7c3aed; margin-left:8px;">Submit Final Report</a>
-            <a href="upload_project.php" class="btn" style="margin-left:8px;">+ Upload Project</a>
-            <a href="../auth/logout.php" class="btn btn-outline" style="background:#ef4444; margin-left:10px;">Logout</a>
-        </div>
+    <div class="card">
+        <h2>Upload Project</h2>
+        <?php if ($message !== ''): ?>
+            <div class="msg <?= strpos($message, 'successfully') !== false ? 'success' : 'error' ?>"><?= htmlspecialchars($message) ?></div>
+        <?php endif; ?>
+
+        <form method="POST" enctype="multipart/form-data">
+            <div class="field">
+                <label for="title">Project title</label>
+                <input id="title" type="text" name="title" required>
+            </div>
+
+            <div class="field">
+                <label for="description">Description</label>
+                <textarea id="description" name="description" placeholder="Describe your project..."></textarea>
+            </div>
+
+            <div class="field">
+                <label for="report">Project file</label>
+                <input id="report" type="file" name="report" required>
+            </div>
+
+            <button type="submit">Upload Project</button>
+        </form>
+
+        <a class="link" href="dashboard.php">← Back to dashboard</a>
     </div>
-    <h3>My Submissions</h3>
-    <table>
-        <thead>
-            <tr><th>Title</th><th>Description</th><th>File</th><th>Uploaded</th><th>Grade</th><th>Comment (Corrections)</th></tr>
-        </thead>
-        <tbody>
-            <?php if (count($projects) === 0): ?>
-                <tr><td colspan="6" style="text-align:center;">No projects uploaded yet.</td></tr>
-            <?php else: foreach ($projects as $proj): ?>
-            <tr>
-                <td><?= htmlspecialchars($proj['title']) ?></td>
-                <td><?= htmlspecialchars($proj['description']) ?></td>
-                <td><a href="../<?= $proj['file_path'] ?>" target="_blank">📄 View</a></td>
-                <td><?= date('d M Y', strtotime($proj['uploaded_at'])) ?></td>
-                <td class="grade"><?= $proj['grade'] ? htmlspecialchars($proj['grade']) : '—' ?></td>
-                <td class="comment"><?= $proj['comment'] ? nl2br(htmlspecialchars($proj['comment'])) : '—' ?></td>
-            </tr>
-            <?php endforeach; endif; ?>
-        </tbody>
-    </table>
-</div>
 </body>
 </html>

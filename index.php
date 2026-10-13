@@ -1,44 +1,111 @@
+<?php
+require_once __DIR__ . '/config/db.php';
+
+if (!isset($_SESSION['user_id']) || !in_array($_SESSION['role'], ['supervisor', 'admin'], true)) {
+    header('Location: auth/login.php');
+    exit;
+}
+
+$projectId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+
+$stmt = $pdo->prepare(
+    "SELECT p.*, u.name AS student_name
+     FROM projects p
+     INNER JOIN users u ON u.id = p.student_id
+     WHERE p.id = ?"
+);
+$stmt->execute([$projectId]);
+$project = $stmt->fetch();
+
+if (!$project) {
+    die('Project not found.');
+}
+
+$feedback = null;
+$fbStmt = $pdo->prepare('SELECT * FROM feedback WHERE project_id = ?');
+$fbStmt->execute([$projectId]);
+$feedback = $fbStmt->fetch();
+
+$message = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $grade = trim($_POST['grade'] ?? '');
+    $comment = trim($_POST['comment'] ?? '');
+
+    if ($grade === '' || $comment === '') {
+        $message = 'Grade and corrective feedback are required.';
+    } else {
+        $upsert = $pdo->prepare(
+            "INSERT INTO feedback (project_id, lecturer_id, grade, comment)
+             VALUES (?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE grade = VALUES(grade), comment = VALUES(comment), lecturer_id = VALUES(lecturer_id), given_at = CURRENT_TIMESTAMP"
+        );
+        $upsert->execute([$projectId, $_SESSION['user_id'], $grade, $comment]);
+        $message = 'Feedback sent successfully.';
+
+        $fbStmt = $pdo->prepare('SELECT * FROM feedback WHERE project_id = ?');
+        $fbStmt->execute([$projectId]);
+        $feedback = $fbStmt->fetch();
+    }
+}
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width,initial-scale=1">
-	<title>Project Management System</title>
-	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
-	<style>
-		body{font-family:Inter,Arial,Helvetica Neue,Helvetica,sans-serif;margin:0;background:#f8fafc;color:#0f172a}
-		.wrap{max-width:900px;margin:6vh auto;padding:2rem;text-align:center}
-		.card{background:#fff;border-radius:12px;padding:2rem;box-shadow:0 8px 30px rgba(2,6,23,0.08)}
-		h1{margin:0 0 0.5rem;font-size:1.75rem}
-		p.lead{color:#475569;margin:0 0 1.25rem}
-		.actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
-		.btn{display:inline-block;padding:0.75rem 1.25rem;border-radius:8px;text-decoration:none;color:#fff;font-weight:600}
-		.btn-login{background:#3b82f6}
-		.btn-register{background:#10b981}
-		.note{margin-top:1rem;color:#64748b}
-		ul.features{text-align:left;display:inline-block;margin-top:1.25rem}
-		ul.features li{margin:6px 0}
-	</style>
+    <meta charset="UTF-8">
+    <title>Review Project</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f3f4f6; margin: 0; padding: 32px; }
+        .card { max-width: 800px; margin: 0 auto; background: white; border-radius: 12px; padding: 24px; box-shadow: 0 10px 25px rgba(0,0,0,0.08); }
+        h2 { margin-top: 0; }
+        .meta { margin-bottom: 18px; color: #374151; }
+        .field { margin-bottom: 18px; }
+        label { display: block; margin-bottom: 8px; font-weight: 600; }
+        input, textarea, button { width: 100%; padding: 10px 12px; border-radius: 8px; box-sizing: border-box; border: 1px solid #d1d5db; }
+        textarea { min-height: 120px; resize: vertical; }
+        button { background: #2563eb; color: white; border: none; cursor: pointer; }
+        .alert { padding: 10px 12px; border-radius: 8px; margin-bottom: 18px; }
+        .success { background: #dcfce7; color: #166534; }
+        .error { background: #fee2e2; color: #991b1b; }
+        a { color: #2563eb; text-decoration: none; }
+    </style>
 </head>
 <body>
-<div class="wrap">
-	<div class="card">
-		<h1>Student Project Management System</h1>
-		<p class="lead">Welcome — sign in to continue or create an account. Choose a role when registering.</p>
+<div class="card">
+    <h2>Project Review</h2>
+    <div class="meta">
+        <strong>Student:</strong> <?= htmlspecialchars($project['student_name']) ?><br>
+        <strong>Project:</strong> <?= htmlspecialchars($project['title']) ?>
+    </div>
 
-		<div class="actions">
-			<a class="btn btn-login" href="auth/login.php">Login</a>
-			<a class="btn btn-register" href="auth/register.php">Register</a>
-		</div>
+    <?php if ($message !== ''): ?>
+        <div class="alert <?= strpos($message, 'successfully') !== false ? 'success' : 'error' ?>"><?= htmlspecialchars($message) ?></div>
+    <?php endif; ?>
 
-		<p class="note">Register as a <strong>Student</strong>, <strong>Lecturer</strong>, or <strong>Admin</strong>. The registration form will ask for your role.</p>
+    <div class="field">
+        <strong>Description:</strong><br>
+        <?= !empty($project['description']) ? nl2br(htmlspecialchars($project['description'])) : 'No description provided.' ?>
+    </div>
 
-		<ul class="features">
-			<li>• Students: submit proposals, upload projects, view feedback</li>
-			<li>• Lecturers: review proposals, give feedback and grades</li>
-			<li>• Admins: manage users and oversee projects</li>
-		</ul>
-	</div>
+    <div class="field">
+        <strong>Uploaded file:</strong>
+        <a href="<?= htmlspecialchars($project['file_path']) ?>" target="_blank">Open / Download</a>
+    </div>
+
+    <form method="POST">
+        <div class="field">
+            <label for="grade">Grade</label>
+            <input id="grade" type="text" name="grade" value="<?= htmlspecialchars($feedback['grade'] ?? '') ?>" placeholder="e.g. A, B+, 85%" required>
+        </div>
+
+        <div class="field">
+            <label for="comment">Corrective feedback</label>
+            <textarea id="comment" name="comment" placeholder="Give helpful corrections and guidance to the student..." required><?= htmlspecialchars($feedback['comment'] ?? '') ?></textarea>
+        </div>
+
+        <button type="submit">Save Feedback</button>
+    </form>
+
+    <p><a href="dashboard.php">← Back to dashboard</a></p>
 </div>
 </body>
 </html>
